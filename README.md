@@ -4,7 +4,7 @@ A non-blocking, fail-fast HTTP `Range` security gate for AI agents that verifies
 
 ## Link: https://chunkgate.onrender.com/
 
-## Demo Scenarios
+## Demo Scenarios:
 1. **Fake executable (`fake_exe.jpg`)** -> click **Run** -> blocked at Chunk 0 (`EXECUTABLE_MAGIC`).
 2. **Weak-network drop & resume (`clean.jpg`)** -> click **Drop@32KB** -> pauses at `PARTIAL_DOWNLOAD` -> click **Resume** -> completes to `VERIFIED` with `tainted=true`.
 3. **Polyglot JPEG (`polyglot.jpg`)** -> click **Run** -> blocked at EOF (`JPEG_TRAILING_PAYLOAD`) and auto-stored in the shared TTL intel cache. Click **Copy Hash** -> **Check Shared Intel**.
