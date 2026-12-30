@@ -4,8 +4,7 @@ A non-blocking, fail-fast HTTP `Range` security gate for AI agents that verifies
 
 ## Run Locally
 
-## Link:
-https://chunkgate.onrender.com/
+Link: https://chunkgate.onrender.com/
 
 ## Demo Scenarios
 1. **Fake executable (`fake_exe.jpg`)** -> click **Run** -> blocked at Chunk 0 (`EXECUTABLE_MAGIC`).
