@@ -2,7 +2,7 @@
 
 A non-blocking, fail-fast HTTP `Range` security gate for AI agents that verifies external files in the background, resumes across dropped connections, marks verified content as `tainted: true`, and shares short-lived malicious SHA-256 verdicts across agents.
 
-Link: https://chunkgate.onrender.com/
+##Link: https://chunkgate.onrender.com/
 
 ## Demo Scenarios
 1. **Fake executable (`fake_exe.jpg`)** -> click **Run** -> blocked at Chunk 0 (`EXECUTABLE_MAGIC`).
