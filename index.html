@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Zero-Trust Agent Download Gate</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; padding: 24px; }
+  h1 { margin: 0 0 16px; font-size: 20px; color: #93c5fd; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+  input, select, button { padding: 8px 10px; border-radius: 6px; border: 1px solid #334155; background: #1e293b; color: #e2e8f0; font-size: 13px; }
+  button { cursor: pointer; background: #2563eb; border-color: #2563eb; font-weight: 500; }
+  button:hover { opacity: 0.9; }
+  button.warn { background: #d97706; border-color: #d97706; }
+  button.bad { background: #dc2626; border-color: #dc2626; }
+  table { width: 100%; border-collapse: collapse; background: #1e293b; border-radius: 8px; overflow: hidden; }
+  th, td { padding: 10px; border-bottom: 1px solid #334155; text-align: left; font-size: 13px; }
+  th { color: #94a3b8; font-weight: 600; }
+  .VERIFIED, .TASK_DONE { color: #4ade80; font-weight: 600; }
+  .BLOCKED { color: #f87171; font-weight: 600; }
+  .PARTIAL_DOWNLOAD { color: #fbbf24; font-weight: 600; }
+  .PENDING { color: #cbd5e1; font-weight: 600; }
+  .box { background: #1e293b; padding: 14px; border-radius: 8px; margin-top: 16px; font-size: 13px; }
+  #intelOut { color: #cbd5e1; word-break: break-all; }
+</style>
+</head>
+<body>
+  <h1>ChunkGate</h1>
+  <div class="row">
+    <select id="preset">
+      <option value="http://127.0.0.1:9000/clean.jpg">clean.jpg (pass + tainted)</option>
+      <option value="http://127.0.0.1:9000/fake_exe.jpg">fake_exe.jpg (Chunk 0 block)</option>
+      <option value="http://127.0.0.1:9000/polyglot.jpg">polyglot.jpg (EOF block + intel)</option>
+      <option value="http://127.0.0.1:9000/prompt_inj.txt">prompt_inj.txt (warning + tainted)</option>
+    </select>
+    <input id="deps" placeholder="depends_on ids (comma-separated)">
+    <button onclick="submitUrl()">Submit Ticket</button>
+    <button class="warn" onclick="runQueue()">Run Priority Queue</button>
+    <button onclick="refresh()">Refresh</button>
+    <button class="bad" onclick="runAutoDemo()">Run Auto Demo</button>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>ID</th><th>File</th><th>State</th><th>Fan-In</th><th>Bytes</th><th>Reason / Receipt</th><th>Actions</th>
+      </tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <div class="box">
+    <div class="row">
+      <input id="sha" placeholder="SHA-256 hash" style="flex:1">
+      <button onclick="checkIntel()">Check Shared Intel</button>
+      <button class="bad" onclick="reportIntel()">Flag Malicious (TTL)</button>
+    </div>
+    <div id="intelOut">No lookup yet.</div>
+  </div>
+<script>
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function submitUrl() {
+  const url = document.getElementById("preset").value;
+  const raw = document.getElementById("deps").value.trim();
+  const depends_on = raw ? raw.split(",").map(s => s.trim()).filter(Boolean) : [];
+  await fetch("/safe-fetch/submit", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url, depends_on })
+  });
+  refresh();
+}
+async function submitAndGet(url, depends_on = []) {
+  const res = await fetch("/safe-fetch/submit", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url, depends_on })
+  });
+  const data = await res.json();
+  await refresh();
+  return data;
+}
+async function act(path, body) {
+  await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  refresh();
+}
+async function runQueue() {
+  await act("/safe-fetch/run-queue");
+}
+async function checkIntel() {
+  const sha = document.getElementById("sha").value.trim();
+  if (!sha) return;
+  const res = await fetch("/intel/check/" + encodeURIComponent(sha));
+  document.getElementById("intelOut").textContent = await res.text();
+}
+async function reportIntel() {
+  const sha = document.getElementById("sha").value.trim();
+  if (!sha) return;
+  const res = await fetch("/intel/report", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sha256: sha, reason: "MANUAL_DEMO_FLAG", ttl: 3600 })
+  });
+  document.getElementById("intelOut").textContent = await res.text();
+}
+async function runAutoDemo() {
+  const base = "http://127.0.0.1:9000";
+  const fake = await submitAndGet(`${base}/fake_exe.jpg`);
+  await sleep(600);
+  await act(`/safe-fetch/run/${fake.id}`, { stop_at: 0 });
+  await sleep(900);
+  const clean = await submitAndGet(`${base}/clean.jpg`);
+  await sleep(500);
+  await act(`/safe-fetch/run/${clean.id}`, { stop_at: 32768 });
+  await sleep(1000);
+  await act(`/safe-fetch/resume/${clean.id}`);
+  await sleep(900);
+  const poly = await submitAndGet(`${base}/polyglot.jpg`);
+  await sleep(500);
+  await act(`/safe-fetch/run/${poly.id}`, { stop_at: 0 });
+  await sleep(700);
+  const polyDone = await (await fetch(`/safe-fetch/status/${poly.id}`)).json();
+  if (polyDone.sha256) {
+    document.getElementById("sha").value = polyDone.sha256;
+    await checkIntel();
+  }
+  await sleep(900);
+  const inj = await submitAndGet(`${base}/prompt_inj.txt`);
+  await sleep(500);
+  await act(`/safe-fetch/run/${inj.id}`, { stop_at: 0 });
+}
+async function refresh() {
+  const res = await fetch("/safe-fetch/tickets");
+  const data = await res.json();
+  const tb = document.getElementById("rows");
+  tb.innerHTML = "";
+  for (const t of data) {
+    let info = t.reason || "";
+    if (t.receipt) {
+      try {
+        const rc = JSON.parse(t.receipt);
+        info = `tainted=${rc.tainted} ent=${rc.peak_entropy} ${rc.warnings.join(",")}`;
+      } catch (e) {}
+    }
+    const fname = t.url.split("/").pop();
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td>${t.id}</td>
+      <td>${fname}</td>
+      <td class="${t.state}">${t.state}</td>
+      <td>${t.fan_in}</td>
+      <td>${t.bytes_verified}/${t.total_bytes || "?"}</td>
+      <td>${info}</td>
+      <td>
+        <button onclick="act('/safe-fetch/run/${t.id}', {stop_at: 0})">Run</button>
+        <button class="warn" onclick="act('/safe-fetch/run/${t.id}', {stop_at: 32768})">Drop@32KB</button>
+        <button onclick="act('/safe-fetch/resume/${t.id}')">Resume</button>
+        <button onclick="act('/safe-fetch/done/${t.id}')">Done</button>
+        ${t.sha256 ? `<button onclick="document.getElementById('sha').value='${t.sha256}'">Copy Hash</button>` : ""}
+      </td>`;
+    tb.appendChild(tr);
+  }
+}
+refresh();
+</script>
+</body>
+</html>
